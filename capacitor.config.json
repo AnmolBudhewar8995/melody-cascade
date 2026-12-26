@@ -1,6 +1,6 @@
 {
   "appId": "com.surtap.game",
-  "appName": "Sur Tap",
+  "appName": "Tile Symphony",
   "webDir": "www",
   "backgroundColor": "#101a2e",
   "plugins": { "SystemBars": { "style": "DARK" } }

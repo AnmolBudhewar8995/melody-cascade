@@ -1,6 +1,6 @@
-# Sur Tap
+# Tile Symphony
 
-A piano-tile rhythm game for Android, with iPhone to follow. "Sur Tap" is a working name.
+A piano-tile rhythm game for Android, with iPhone to follow. "Tile Symphony" is a working name, and the APK and app id still use the earlier one.
 
 - `www/` is the whole game: `songs.js` holds the tunes, `engine.js` the rules, `audio.js` the piano sound.
 - Every push to `main` tests the game, builds an APK, plays it on an Android emulator and, if all of that passes, publishes the APK under Releases.
