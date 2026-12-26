@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-pkg=com.surtap.game
+pkg=com.melodycascade.game
 mkdir -p shots
 trap 'adb logcat -d > shots/android-log.txt || true; adb exec-out screencap -p > shots/android-last.png || true' EXIT
 adb shell settings put global hide_error_dialogs 1
-adb install -r SurTap.apk
+adb install -r MelodyCascade.apk
 adb logcat -c
 adb shell am start -W -n "$pkg/.MainActivity"
 pid=""
