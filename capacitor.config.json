@@ -2,5 +2,6 @@
   "appId": "com.surtap.game",
   "appName": "Sur Tap",
   "webDir": "www",
-  "backgroundColor": "#101a2e"
+  "backgroundColor": "#101a2e",
+  "plugins": { "SystemBars": { "style": "DARK" } }
 }
