@@ -49,7 +49,7 @@ test('a missed tile ends the game', () => {
   const game = new Game(chart());
   runTo(game, 60);
   assert.equal(game.over, 'lost');
-  assert.ok(game.time >= game.tiles[0].t + game.late);
+  assert.ok(game.time >= game.deadline(game.tiles[0]));
 });
 
 test('tapping an empty lane breaks the combo only', () => {
@@ -86,31 +86,51 @@ function holdFirstLong() {
   return { game, tile: game.tiles[i], before: game.score };
 }
 
-test('a long tile held to the end earns a bonus', () => {
+test('a long tile held to the end earns the full bonus', () => {
   const { game, tile, before } = holdFirstLong();
-  runTo(game, tile.t + tile.hold + 0.05);
+  runTo(game, tile.end + 0.05);
   assert.equal(tile.state, 'done');
   assert.equal(game.score - before, 50);
 });
 
-test('letting go of a long tile early ends the game', () => {
-  const { game, tile } = holdFirstLong();
-  runTo(game, tile.t + tile.hold * 0.3);
+test('letting go early earns less but never ends the game', () => {
+  const { game, tile, before } = holdFirstLong();
+  runTo(game, tile.pressed + tile.hold * 0.4);
   game.release(tile);
-  assert.equal(tile.state, 'dropped');
-  assert.equal(game.over, 'lost');
+  assert.equal(tile.state, 'done');
+  assert.equal(game.over, null);
+  assert.ok(game.score > before && game.score - before < 50);
 });
 
-test('letting go just before the end is forgiven, and so is a pause', () => {
-  const a = holdFirstLong();
-  runTo(a.game, a.tile.t + a.tile.hold - 0.1);
-  a.game.release(a.tile);
-  assert.equal(a.game.over, null);
-  assert.equal(a.game.score - a.before, 50);
-  const b = holdFirstLong();
-  b.game.cancel(b.tile);
-  assert.equal(b.game.over, null);
-  assert.equal(b.game.score, b.before);
+for (const song of SONGS) {
+  test(`${song.title}: two seconds always completes a long tile`, () => {
+    for (const level of Object.keys(LEVELS)) {
+      const c = buildChart(song, level);
+      const long = c.tiles.find((t) => t.hold);
+      for (const offset of [-0.9, -0.3, 0, 0.3, long.hold]) {
+        const tile = { ...long };
+        const game = new Game({ ...c, backing: [], tiles: [tile] });
+        runTo(game, tile.t + offset);
+        const { top, bottom } = game.place(tile);
+        assert.equal(game.tap(tile.lane, Math.min(0.99, (top + bottom) / 2)), tile, `${level} ${offset}`);
+        for (let i = 0; i < 122; i++) game.update(1 / 60);
+        assert.equal(tile.state, 'done');
+        assert.equal(game.over, 'won');
+      }
+    }
+  });
+}
+
+test('a finger resting just ahead of a long tile picks it up', () => {
+  const { tiles } = chart();
+  const tile = { ...tiles.find((t) => t.hold) };
+  const game = new Game({ ...chart(), backing: [], tiles: [tile] });
+  runTo(game, tile.t - 0.5);
+  const landed = game.time;
+  assert.equal(game.tap(tile.lane, 0.85), null);
+  let caught = null;
+  while (!caught && game.time < tile.t + 0.2) { game.update(1 / 60); caught = game.catchLong(tile.lane, 0.85, landed); }
+  assert.equal(caught, tile);
 });
 
 test('practice waits for the player and lasts at least 10 seconds', () => {
@@ -118,20 +138,11 @@ test('practice waits for the player and lasts at least 10 seconds', () => {
   for (let i = 0; i < 1200; i++) game.update(1 / 60);
   assert.equal(game.over, null);
   assert.equal(game.time, game.tiles[0].t);
-  let slipped = false;
   for (let i = 0; i < 3000 && !game.over; i++) {
     game.update(1 / 60);
     const next = game.nextTile();
     if (next && game.time >= next.t) touch(game, next);
-    const long = game.tiles.find((t) => t.state === 'holding');
-    if (long && !slipped && game.time > long.t + 0.3) {
-      slipped = true;
-      game.release(long);
-      assert.equal(long.state, 'wait');
-      assert.equal(game.time, long.t);
-    }
   }
-  assert.ok(slipped);
   assert.equal(game.over, 'won');
   assert.ok(game.time >= 10);
 });

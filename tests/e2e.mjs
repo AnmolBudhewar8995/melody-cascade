@@ -57,6 +57,19 @@ async function press(selector) {
   const p = await run(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
   await touch(p.x, p.y);
 }
+async function longPress(name, n = 0) {
+  const tile = `window.__surtap.game.tiles.filter((t) => t.hold)[${n}]`;
+  const p = await run(`(() => { const t = ${tile}; return { x: (t.lane + 0.5) * innerWidth / 4, y: innerHeight * 0.76 }; })()`);
+  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] });
+  await sleep(300);
+  assert.equal(await run(`${tile}.state`), 'holding', 'long tile is being held');
+  const picture = name && shot(name);
+  await sleep(1700);
+  assert.equal(await run(`${tile}.state`), 'done', 'long tile is complete after two seconds');
+  assert.equal(await run('window.__surtap.game.over'), null, 'game goes on');
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await picture;
+}
 async function shot(name) {
   const data = android
     ? adb('exec-out', 'screencap', '-p')
@@ -84,6 +97,7 @@ const BOT = `(() => {
     for (let i = game.first; i < game.tiles.length; i++) {
       const tile = game.tiles[i];
       if (tile.t - game.time > 0.03) break;
+      if (tile.hold && !window.__botHolds) continue;
       if (tile.state === 'wait') { fire('pointerdown', canvas, ++next, tile.lane, game.place(tile).bottom - 0.065); down.set(tile, next); }
     }
   }, 8);
@@ -113,13 +127,19 @@ await touch(spot.x, spot.y);
 assert.equal(await run('window.__surtap.game.hits'), 1, 'touch on first tile');
 await run(BOT);
 step('only a real touch on the tile counts');
-await until(`window.__surtap.game.tiles.some((t) => t.state === 'holding')`, 'long tile', 30_000);
-await sleep(600);
-await shot('1-lesson-hold');
+await until('(({ time, tiles }) => time === tiles.find((t) => t.hold).t)(window.__surtap.game)', 'long tile', 30_000);
+await longPress('1-lesson-hold');
 await until(`!window.__surtap.game.practice && window.__surtap.state === 'playing'`, 'song after the lesson', 40_000);
 assert.ok(Date.now() - lesson >= 10_000, 'lesson lasts 10 seconds');
 step('the song follows a lesson of at least 10 seconds');
 
+// Two real two-second presses on long tiles in the song itself.
+for (let n = 0; n < 2; n++) {
+  await until(`(({ time, tiles }) => { const t = tiles.filter((x) => x.hold)[${n}]; return t.t - time < 0.2; })(window.__surtap.game)`, 'long tile in the song', 30_000);
+  await longPress(n ? null : '2-hold', n);
+}
+step('long tiles complete with a real two-second press and the song goes on');
+await run('window.__botHolds = true');
 await until('window.__surtap.game.hits >= 8', 'playing');
 await shot('2-playing');
 const fps = await run(`new Promise((done) => { let n = 0; const t0 = performance.now(); let prev = t0, worst = 0;
