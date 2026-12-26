@@ -6,6 +6,9 @@ export const EARLY = 0.35;
 export const STRIKE = 0.8;
 export const TILE = 0.13;
 const TOUCH_MARGIN = 0.04;
+export const MAX_HOLD = 2; // no long tile needs more than this many seconds
+const HOLD_BONUS = 50;
+const CATCH = 0.6; // a finger may land this long before a long tile reaches it
 export const LEVELS = {
   easy: { speed: 0.75, approach: 2.0 },
   normal: { speed: 1, approach: 1.6 },
@@ -57,7 +60,7 @@ export function buildChart(song, level) {
       tiles.push({
         t: start + n.at * unit, lane, pitch: n.pitch, round,
         hold: n.units >= song.hold ? n.units * unit * 0.75 : 0,
-        state: 'wait', // wait | holding | done | missed | dropped
+        state: 'wait', // wait | holding | done | missed
       });
     }
     for (const n of bass.notes) backing.push({ t: start + n.at * unit, pitch: n.pitch });
@@ -97,8 +100,9 @@ export class Game {
   }
 
   get speed() { return STRIKE / this.approach; }
-  // A missed tile is one whose middle has left the bottom of the screen.
-  get late() { return (1 - STRIKE) / this.speed; }
+  // A tile is missed once it has left the bottom of the screen. A long tile can
+  // still be caught for as long as its tail is showing.
+  deadline(tile) { return tile.t + tile.hold + (1 - STRIKE) / this.speed; }
 
   // Where a tile is now: "bottom" is its front edge.
   place(tile) {
@@ -123,12 +127,9 @@ export class Game {
     }
     for (let i = this.first; i < this.tiles.length; i++) {
       const tile = this.tiles[i];
-      if (tile.t > this.time) break;
-      if (tile.state === 'holding' && this.time >= tile.t + tile.hold) {
-        tile.state = 'done';
-        this.score += 50;
-        this.on.held?.(tile);
-      } else if (tile.state === 'wait' && this.time > tile.t + this.late) {
+      if (tile.t > this.time && tile.state === 'wait') break;
+      if (tile.state === 'holding' && this.time >= tile.end) this.release(tile);
+      else if (tile.state === 'wait' && this.time > this.deadline(tile)) {
         tile.state = 'missed';
         this.finish('lost', tile);
         return;
@@ -139,7 +140,7 @@ export class Game {
   }
 
   // The finger has to land on the tile itself (y is a fraction of the screen).
-  tap(lane, y) {
+  tap(lane, y, quiet = false) {
     if (this.over) return null;
     const next = this.nextTile();
     for (let i = this.first; i < this.tiles.length; i++) {
@@ -157,34 +158,39 @@ export class Game {
       this.maxCombo = Math.max(this.maxCombo, this.combo);
       this.score += points + Math.min(this.combo, 50);
       tile.state = tile.hold ? 'holding' : 'done';
+      if (tile.hold) {
+        // Full after the tile's own length, or when its tail passes the line.
+        tile.pressed = this.time;
+        tile.end = Math.min(this.time + Math.min(tile.hold, MAX_HOLD),
+          Math.max(tile.t + tile.hold, this.time + 0.2));
+      }
       this.on.hit?.(tile, grade);
       return tile;
     }
+    if (quiet) return null;
     this.combo = 0; // touching an empty spot only breaks the combo
     return null;
   }
 
-  // A long tile has to stay pressed; only the very end is forgiven.
-  release(tile) {
-    if (this.over || tile?.state !== 'holding') return;
-    const left = tile.t + tile.hold - this.time;
-    if (left <= Math.max(0.2, tile.hold * 0.25)) {
-      tile.state = 'done';
-      this.score += 50;
-      this.on.held?.(tile);
-    } else if (this.practice) {
-      tile.state = 'wait';
-      this.time = Math.min(this.time, tile.t);
-      this.on.dropped?.(tile);
-    } else {
-      tile.state = 'dropped';
-      this.finish('lost', tile);
-    }
+  // How much of a long tile has been held, from 0 to 1.
+  progress(tile) {
+    return Math.min(1, Math.max(0, (this.time - tile.pressed) / (tile.end - tile.pressed)));
   }
 
-  // Pausing or a system gesture ends a hold without a penalty or a bonus.
-  cancel(tile) {
-    if (tile?.state === 'holding') tile.state = 'done';
+  // Letting go never ends the game: the bonus grows with the time held.
+  release(tile) {
+    if (this.over || tile?.state !== 'holding') return;
+    const part = this.progress(tile);
+    tile.state = 'done';
+    this.score += Math.round(HOLD_BONUS * part);
+    this.on.held?.(tile, part);
+  }
+
+  // A finger that landed just before a long tile, and stayed, picks it up.
+  catchLong(lane, y, landed) {
+    const tile = this.nextTile();
+    if (!tile?.hold || tile.lane !== lane || this.time - landed > CATCH) return null;
+    return this.tap(lane, y, true);
   }
 
   finish(result, tile) {

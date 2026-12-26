@@ -17,6 +17,7 @@ let sprites = [];
 const shown = {};
 const flash = new Array(LANES).fill(0);
 const held = new Map(); // pointerId -> tile
+const resting = new Map(); // pointerId -> finger still waiting for a tile
 
 function read(key) {
   try { return localStorage.getItem(`surtap.${key}`); } catch { return null; }
@@ -69,6 +70,7 @@ function showMenu() {
 function reset() {
   audio.unlock();
   held.clear();
+  resting.clear();
   flash.fill(0);
   popup = null;
 }
@@ -78,7 +80,7 @@ function onHit(tile, grade) {
   flash[tile.lane] = 1;
   popup = { text: grade, life: 1 };
 }
-const onHeld = () => { popup = { text: 'HELD +50', life: 1 }; };
+const onHeld = (tile, part) => { popup = { text: part >= 1 ? 'HOLD COMPLETE' : 'HOLD', life: 1 }; };
 
 // The lesson comes before the first song, or from "How to play".
 function teach(then) {
@@ -88,7 +90,6 @@ function teach(then) {
   game = new Game(chart, {
     hit: onHit,
     held: onHeld,
-    dropped() { popup = { text: 'Keep it pressed!', life: 1.6 }; },
     over() {
       write('taught', '1');
       if (!then) { showMenu(); return; }
@@ -124,8 +125,7 @@ function showResult() {
   const record = game.score > best;
   if (record) write(bestKey(), String(game.score));
   const stars = won ? ROUNDS : game.round;
-  $('verdict').textContent = won ? 'Song complete!'
-    : game.tiles.some((t) => t.state === 'dropped') ? 'Let go too early' : 'Missed a tile';
+  $('verdict').textContent = won ? 'Song complete!' : 'Missed a tile';
   $('stars').textContent = '★'.repeat(stars) + '☆'.repeat(ROUNDS - stars);
   $('stars').setAttribute('aria-label', `${stars} of ${ROUNDS} stars`);
   $('final').textContent = game.score;
@@ -135,8 +135,9 @@ function showResult() {
 
 function pause() {
   if (state !== 'playing' && state !== 'countdown') return;
-  for (const tile of held.values()) game.cancel(tile);
+  for (const tile of held.values()) game.release(tile);
   held.clear();
+  resting.clear();
   audio.suspend();
   setState('paused');
 }
@@ -173,7 +174,13 @@ function frame(now) {
   // A slow frame pauses the song briefly instead of costing the player a tile.
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
-  if (state === 'playing') game.update(dt);
+  if (state === 'playing') {
+    for (const [id, f] of resting) {
+      const tile = game.catchLong(f.lane, f.y, f.landed);
+      if (tile) { held.set(id, tile); resting.delete(id); }
+    }
+    game.update(dt);
+  }
   else if (state === 'countdown' && (countdown -= dt) <= 0) setState('playing');
   else if (state === 'ending' && (endTimer -= dt) <= 0) showResult();
   if (game && state !== 'result') draw(dt);
@@ -183,6 +190,15 @@ function box(x, y, w, h, r) {
   g.beginPath();
   if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h);
   g.fill();
+}
+
+function label(text, x, y) {
+  g.lineJoin = 'round';
+  g.lineWidth = 6;
+  g.strokeStyle = '#101a2e';
+  g.strokeText(text, x, y);
+  g.fillStyle = '#ffffff';
+  g.fillText(text, x, y);
 }
 
 function draw(dt) {
@@ -219,12 +235,15 @@ function draw(dt) {
       g.drawImage(sprites[tile.lane], x, bottom - h, laneW - 8, h);
       continue;
     }
-    g.fillStyle = tile.state === 'missed' || tile.state === 'dropped' ? '#ffffff' : COLORS[tile.lane];
+    g.fillStyle = tile.state === 'missed' ? '#ffffff' : COLORS[tile.lane];
     if (tile.state === 'holding') {
-      const left = Math.max(8, Math.min(h, line - (bottom - h)));
-      box(x, bottom - h, laneW - 8, left, 12);
+      // The tile fills with white from the bottom while it is held.
+      box(x, bottom - h, laneW - 8, h, 12);
+      const filled = h * game.progress(tile);
       g.fillStyle = '#ffffff';
-      g.fillRect(x, bottom - h + left - 8, laneW - 8, 8);
+      g.globalAlpha = 0.65;
+      g.fillRect(x, bottom - filled, laneW - 8, filled);
+      g.globalAlpha = 1;
       continue;
     }
     box(x, bottom - h, laneW - 8, h, 12);
@@ -242,17 +261,17 @@ function draw(dt) {
   if (popup && popup.life > 0) {
     g.globalAlpha = Math.min(1, popup.life * 2);
     g.font = '700 26px system-ui,sans-serif';
-    g.fillText(popup.text, W / 2, H * 0.3);
+    label(popup.text, W / 2, H * 0.3);
     g.globalAlpha = 1;
     popup.life -= dt * 1.6;
   }
   if (game.combo > 2) {
     g.font = '600 18px system-ui,sans-serif';
-    g.fillText(`Combo ${game.combo}`, W / 2, H * 0.3 + 30);
+    label(`Combo ${game.combo}`, W / 2, H * 0.3 + 30);
   }
   if (state === 'countdown') {
     g.font = '800 96px system-ui,sans-serif';
-    g.fillText(String(Math.ceil(countdown)), W / 2, H * 0.5);
+    label(String(Math.ceil(countdown)), W / 2, H * 0.5);
   }
   setText('score', String(game.score));
   setText('round', game.practice ? 'Practice' : `Round ${game.round + 1} of ${ROUNDS}`);
@@ -262,11 +281,11 @@ function drawLesson(laneW) {
   const holding = game.tiles.some((t) => t.state === 'holding');
   const tile = game.nextTile();
   let text = 'Well done! The song starts now';
-  if (holding) text = 'Keep holding until it ends';
+  if (holding) text = 'Keep holding while it fills';
   else if (tile?.hold) text = 'Long tile: press and hold';
   else if (tile) text = 'Touch the tile at the line';
   g.font = '700 22px system-ui,sans-serif';
-  g.fillText(text, W / 2, H * 0.2);
+  label(text, W / 2, H * 0.2);
   if (!tile || holding || game.time < tile.t) return;
   const pulse = 1 + 0.12 * Math.sin(performance.now() / 140);
   g.strokeStyle = '#ffffff';
@@ -280,13 +299,15 @@ canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   if (state !== 'playing') return;
   const lane = Math.max(0, Math.min(LANES - 1, Math.floor((e.clientX / W) * LANES)));
-  const tile = game.tap(lane, e.clientY / H);
+  const y = e.clientY / H;
+  const tile = game.tap(lane, y);
   if (tile?.hold) held.set(e.pointerId, tile);
+  else if (!tile) resting.set(e.pointerId, { lane, y, landed: game.time });
 });
 for (const type of ['pointerup', 'pointercancel']) {
   window.addEventListener(type, (e) => {
-    const tile = held.get(e.pointerId);
-    if (type === 'pointerup') game?.release(tile); else game?.cancel(tile);
+    game?.release(held.get(e.pointerId));
+    resting.delete(e.pointerId);
     held.delete(e.pointerId);
   });
 }
