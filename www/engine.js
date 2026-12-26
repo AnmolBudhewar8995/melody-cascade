@@ -85,7 +85,8 @@ export class Game {
     if (this.over) return;
     this.time += dt;
     while (this.nextBacking < this.backing.length && this.backing[this.nextBacking].t <= this.time) {
-      this.on.backing?.(this.backing[this.nextBacking++]);
+      const note = this.backing[this.nextBacking++];
+      this.on.backing?.(note);
     }
     for (let i = this.first; i < this.tiles.length; i++) {
       const tile = this.tiles[i];
