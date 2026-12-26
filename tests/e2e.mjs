@@ -75,8 +75,8 @@ const BOT = `(() => {
   const canvas = document.getElementById('stage');
   const down = new Map();
   let next = 100;
-  const fire = (type, target, pointerId, lane) => target.dispatchEvent(new PointerEvent(type,
-    { pointerId, bubbles: true, cancelable: true, clientX: (lane + 0.5) * canvas.clientWidth / 4, clientY: canvas.clientHeight * 0.8 }));
+  const fire = (type, target, pointerId, lane, y = 0.8) => target.dispatchEvent(new PointerEvent(type,
+    { pointerId, bubbles: true, cancelable: true, clientX: (lane + 0.5) * canvas.clientWidth / 4, clientY: y * canvas.clientHeight }));
   window.__bot = setInterval(() => {
     const { game, state } = window.__surtap;
     if (state !== 'playing') return;
@@ -84,7 +84,7 @@ const BOT = `(() => {
     for (let i = game.first; i < game.tiles.length; i++) {
       const tile = game.tiles[i];
       if (tile.t - game.time > 0.03) break;
-      if (tile.state === 'wait') { fire('pointerdown', canvas, ++next, tile.lane); down.set(tile, next); }
+      if (tile.state === 'wait') { fire('pointerdown', canvas, ++next, tile.lane, game.place(tile).bottom - 0.065); down.set(tile, next); }
     }
   }, 8);
 })()`;
@@ -98,17 +98,41 @@ await press('[data-level=normal]');
 await until(`document.querySelector('[data-level=normal]').getAttribute('aria-pressed') === 'true'`, 'level change', 5000);
 await press('[data-song=twinkle]');
 await until(`window.__surtap.state === 'playing'`, 'game start', 5000);
-step('a touch starts a song');
+assert.equal(await run('window.__surtap.game.practice'), true, 'first song starts with practice');
+step('the first song starts with the lesson');
 
-await until('(({ tiles, time }) => tiles[0].t - time < 0.2)(window.__surtap.game)', 'first tile', 20_000);
+const lesson = Date.now();
+await until('(({ tiles, time }) => time === tiles[0].t)(window.__surtap.game)', 'first tile', 20_000);
+await sleep(1500);
+assert.equal(await run('window.__surtap.game.time === window.__surtap.game.tiles[0].t'), true, 'lesson waits');
+await shot('1-lesson');
+await touch(...await run('[(window.__surtap.game.tiles[0].lane + 0.5) * innerWidth / 4, innerHeight * 0.4]'));
+assert.equal(await run('window.__surtap.game.hits'), 0, 'touch away from the tile does nothing');
 const spot = await run('({ x: (window.__surtap.game.tiles[0].lane + 0.5) * innerWidth / 4, y: innerHeight * 0.8 })');
 await touch(spot.x, spot.y);
 assert.equal(await run('window.__surtap.game.hits'), 1, 'touch on first tile');
 await run(BOT);
-step('a real touch hits a tile');
+step('only a real touch on the tile counts');
+await until(`window.__surtap.game.tiles.some((t) => t.state === 'holding')`, 'long tile', 30_000);
+await sleep(600);
+await shot('1-lesson-hold');
+await until(`!window.__surtap.game.practice && window.__surtap.state === 'playing'`, 'song after the lesson', 40_000);
+assert.ok(Date.now() - lesson >= 10_000, 'lesson lasts 10 seconds');
+step('the song follows a lesson of at least 10 seconds');
 
 await until('window.__surtap.game.hits >= 8', 'playing');
 await shot('2-playing');
+const fps = await run(`new Promise((done) => { let n = 0; const t0 = performance.now(); let prev = t0, worst = 0;
+  const tick = (t) => { n++; worst = Math.max(worst, t - prev); prev = t; if (t - t0 < 3000) requestAnimationFrame(tick); else done({ fps: Math.round(n / (t - t0) * 1000), worst: Math.round(worst) }); };
+  requestAnimationFrame(tick); })`);
+const busy = async () => Object.fromEntries((await send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]));
+await send('Performance.enable');
+const m0 = await busy();
+await sleep(3000);
+const m1 = await busy();
+const load = (m1.TaskDuration - m0.TaskDuration) / (m1.Timestamp - m0.Timestamp);
+console.log(`info - ${fps.fps} frames per second, slowest frame ${fps.worst} ms, main thread ${Math.round(load * 100)}% busy`);
+if (!android) assert.ok(load < 0.5, 'drawing is light enough');
 if (android) adb('shell', 'input', 'keyevent', '4'); else await press('#pause');
 await until(`window.__surtap.state === 'paused'`, 'pause', 5000);
 const frozen = await run('window.__surtap.game.time');
