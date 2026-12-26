@@ -1,0 +1,14 @@
+{
+  "name": "sur-tap",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": { "test": "node --test tests/engine.test.mjs" },
+  "dependencies": {
+    "@capacitor/android": "9.2.1",
+    "@capacitor/app": "9.0.3",
+    "@capacitor/core": "9.2.1"
+  },
+  "devDependencies": { "@capacitor/cli": "9.2.1" }
+}
