@@ -12,9 +12,12 @@ let game = null, song = null;
 let state = 'menu'; // menu | playing | countdown | paused | ending | result
 let level = read('level') in LEVELS ? read('level') : 'easy';
 let last = 0, countdown = 0, endTimer = 0;
-let popup = null;
+let popup = null; // round announcements
+let praise = []; // words beside the tiles just played
+let wrong = null; // where an empty spot was touched
 let sprites = [];
 const shown = {};
+const WORDS = { PERFECT: 'Wonderful!', GREAT: 'Very good!', GOOD: 'Good!' };
 const flash = new Array(LANES).fill(0);
 const held = new Map(); // pointerId -> tile
 const resting = new Map(); // pointerId -> finger still waiting for a tile
@@ -73,14 +76,24 @@ function reset() {
   resting.clear();
   flash.fill(0);
   popup = null;
+  praise = [];
+  wrong = null;
 }
 
 function onHit(tile, grade) {
   audio.play(tile.pitch);
   flash[tile.lane] = 1;
-  popup = { text: grade, life: 1 };
+  praiseBeside(tile, WORDS[grade], Math.min(0.92, Math.max(0.2, game.place(tile).bottom - TILE / 2)));
 }
-const onHeld = (tile, part) => { popup = { text: part >= 1 ? 'HOLD COMPLETE' : 'HOLD', life: 1 }; };
+function onHeld(tile, part) {
+  if (part >= 1) praiseBeside(tile, 'Excellent!', 0.7);
+}
+// Shown on the side of the tile that has more room.
+function praiseBeside(tile, text, y) {
+  const right = tile.lane < LANES / 2;
+  praise.push({ text, right, x: (tile.lane + (right ? 1 : 0)) / LANES, y, color: COLORS[tile.lane], life: 1 });
+  if (praise.length > 4) praise.shift();
+}
 
 // The lesson comes before the first song, or from "How to play".
 function teach(then) {
@@ -90,6 +103,7 @@ function teach(then) {
   game = new Game(chart, {
     hit: onHit,
     held: onHeld,
+    empty(lane, y) { wrong = { lane, y, life: 1 }; popup = { text: 'Touch only the tiles', life: 1.6 }; },
     over() {
       write('taught', '1');
       if (!then) { showMenu(); return; }
@@ -110,6 +124,8 @@ function start(s) {
     hit: onHit,
     held: onHeld,
     backing(note) { audio.play(note.pitch, 0.16); },
+    round(n) { popup = { text: `Round ${n + 1}: faster!`, life: 2.4 }; },
+    empty(lane, y) { wrong = { lane, y, life: 1 }; },
     over(result) {
       if (result === 'lost') audio.play(40, 0.4);
       endTimer = 0.9;
@@ -125,7 +141,8 @@ function showResult() {
   const record = game.score > best;
   if (record) write(bestKey(), String(game.score));
   const stars = won ? ROUNDS : game.round;
-  $('verdict').textContent = won ? 'Song complete!' : 'Missed a tile';
+  $('verdict').textContent = won ? 'Song complete!'
+    : game.reason === 'empty' ? 'Touched an empty spot' : 'Missed a tile';
   $('stars').textContent = '★'.repeat(stars) + '☆'.repeat(ROUNDS - stars);
   $('stars').setAttribute('aria-label', `${stars} of ${ROUNDS} stars`);
   $('final').textContent = game.score;
@@ -192,19 +209,18 @@ function box(x, y, w, h, r) {
   g.fill();
 }
 
-function label(text, x, y) {
+function label(text, x, y, color = '#ffffff') {
   g.lineJoin = 'round';
   g.lineWidth = 6;
   g.strokeStyle = '#101a2e';
   g.strokeText(text, x, y);
-  g.fillStyle = '#ffffff';
+  g.fillStyle = color;
   g.fillText(text, x, y);
 }
 
 function draw(dt) {
   const laneW = W / LANES;
   const line = H * STRIKE;
-  const pps = line / game.approach;
   const tileH = H * TILE;
   g.fillStyle = '#101a2e';
   g.fillRect(0, 0, W, H);
@@ -229,7 +245,7 @@ function draw(dt) {
     const bottom = game.place(tile).bottom * H;
     if (bottom < 0) break;
     if (tile.state === 'done') continue;
-    const h = tileH + tile.hold * pps;
+    const h = tileH + tile.hold * tile.speed * H;
     const x = tile.lane * laneW + 4;
     if (!tile.hold && tile.state === 'wait') {
       g.drawImage(sprites[tile.lane], x, bottom - h, laneW - 8, h);
@@ -258,6 +274,23 @@ function draw(dt) {
   g.textAlign = 'center';
   g.fillStyle = '#fff';
   if (game.practice) drawLesson(laneW);
+  if (wrong) {
+    g.globalAlpha = 0.8;
+    g.fillStyle = '#ff2d2d';
+    box(wrong.lane * laneW + 4, wrong.y * H - tileH / 2, laneW - 8, tileH, 12);
+    g.globalAlpha = 1;
+    if (game.practice && (wrong.life -= dt * 2) <= 0) wrong = null;
+  }
+  g.font = '800 23px system-ui,sans-serif';
+  for (const p of praise) {
+    g.globalAlpha = Math.min(1, p.life * 2.5);
+    g.textAlign = p.right ? 'left' : 'right';
+    label(p.text, p.x * W + (p.right ? 6 : -6), p.y * H - (1 - p.life) * 46, p.color);
+    p.life -= dt * 1.5;
+  }
+  g.globalAlpha = 1;
+  g.textAlign = 'center';
+  praise = praise.filter((p) => p.life > 0);
   if (popup && popup.life > 0) {
     g.globalAlpha = Math.min(1, popup.life * 2);
     g.font = '700 26px system-ui,sans-serif';

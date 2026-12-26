@@ -23,7 +23,7 @@ export const SONGS = [
     bass: `${OJB} C3:2 G2:2 ${OJB} G2:2 C3:2 G2:4 G2:4 G2:4 A2:2 G2:2 ${OJB} G2:2 C3:2`,
   },
   {
-    id: 'elise', title: 'Für Elise', by: 'Beethoven', unit: 0.22, hold: 3,
+    id: 'elise', title: 'Für Elise', by: 'Beethoven', unit: 0.25, hold: 3,
     melody: `E5 D#5 ${FE} A4:3 B4 C5 D5 E5:3 G4 F5 E5 D5:3 F4 E5 D5 C5:3 E4 D5 C5 ` +
       `B4:3 E4 E5 D#5 ${FE} A4:6`,
     bass: `-:2 ${FEB} ${AM} C3 G3 C4 -:3 G2 G3 B3 -:3 ${AM} ${EM} ${FEB} A2:6`,
