@@ -17,6 +17,10 @@ patch(`${app}/build.gradle`, /versionName "1\.0"/, `versionName "${version}.${Nu
 patch(`${app}/src/main/AndroidManifest.xml`, /android:launchMode="singleTask"/,
   'android:launchMode="singleTask"\n            android:screenOrientation="portrait"');
 
+// Dark system bars to match the game.
+patch(`${res}/values/styles.xml`, /<item name="android:background">@null<\/item>/,
+  '<item name="android:background">@null</item>\n        <item name="android:windowBackground">@drawable/splash</item>');
+
 for (const dir of readdirSync(res)) {
   if (dir.startsWith('drawable') && existsSync(`${res}/${dir}/splash.png`)) rmSync(`${res}/${dir}/splash.png`);
   if (/^mipmap-.*dpi$/.test(dir)) rmSync(`${res}/${dir}`, { recursive: true });
