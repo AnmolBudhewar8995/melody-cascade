@@ -23,10 +23,10 @@ const held = new Map(); // pointerId -> tile
 const resting = new Map(); // pointerId -> finger still waiting for a tile
 
 function read(key) {
-  try { return localStorage.getItem(`surtap.${key}`); } catch { return null; }
+  try { return localStorage.getItem(`cascade.${key}`); } catch { return null; }
 }
 function write(key, value) {
-  try { localStorage.setItem(`surtap.${key}`, value); } catch { /* storage is optional */ }
+  try { localStorage.setItem(`cascade.${key}`, value); } catch { /* storage is optional */ }
 }
 // Rewriting unchanged text makes the browser redo its layout every frame.
 function setText(id, value) {
@@ -364,7 +364,7 @@ App?.addListener('backButton', () => {
 });
 
 // Read-only view for the automated tests.
-window.__surtap = { get state() { return state; }, get game() { return game; } };
+window.__cascade = { get state() { return state; }, get game() { return game; } };
 
 resize();
 showMenu();
