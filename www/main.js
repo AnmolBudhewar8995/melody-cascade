@@ -1,13 +1,11 @@
 import { SONGS } from './songs.js';
-import { Game, buildChart, LANES, LEVELS, ROUNDS } from './engine.js';
+import { Game, buildChart, buildPractice, LANES, LEVELS, ROUNDS, STRIKE, TILE } from './engine.js';
 import * as audio from './audio.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('stage');
-const g = canvas.getContext('2d');
+const g = canvas.getContext('2d', { alpha: false });
 const COLORS = ['#ef476f', '#ffd166', '#06d6a0', '#4cc9f0'];
-const STRIKE = 0.8;
-const TILE = 0.13;
 
 let W = 0, H = 0;
 let game = null, song = null;
@@ -15,6 +13,8 @@ let state = 'menu'; // menu | playing | countdown | paused | ending | result
 let level = read('level') in LEVELS ? read('level') : 'easy';
 let last = 0, countdown = 0, endTimer = 0;
 let popup = null;
+let sprites = [];
+const shown = {};
 const flash = new Array(LANES).fill(0);
 const held = new Map(); // pointerId -> tile
 
@@ -23,6 +23,10 @@ function read(key) {
 }
 function write(key, value) {
   try { localStorage.setItem(`surtap.${key}`, value); } catch { /* storage is optional */ }
+}
+// Rewriting unchanged text makes the browser redo its layout every frame.
+function setText(id, value) {
+  if (shown[id] !== value) { shown[id] = value; $(id).textContent = value; }
 }
 const bestKey = () => `best.${song.id}.${level}`;
 
@@ -56,27 +60,57 @@ function showMenu() {
     name.append(by);
     best.textContent = `Best ${read(`best.${s.id}.${level}`) || 0}`;
     b.append(name, best);
-    b.onclick = () => start(s);
+    b.onclick = () => (read('taught') ? start(s) : teach(s));
     return b;
   }));
   setState('menu');
 }
 
-function start(s) {
-  song = s;
+function reset() {
   audio.unlock();
   held.clear();
   flash.fill(0);
   popup = null;
-  game = new Game(buildChart(song, level), {
-    hit(tile, grade) {
-      audio.play(tile.pitch, { length: Math.max(1.1, tile.hold + 0.6) });
-      flash[tile.lane] = 1;
-      popup = { text: grade, life: 1 };
+}
+
+function onHit(tile, grade) {
+  audio.play(tile.pitch);
+  flash[tile.lane] = 1;
+  popup = { text: grade, life: 1 };
+}
+const onHeld = () => { popup = { text: 'HELD +50', life: 1 }; };
+
+// The lesson comes before the first song, or from "How to play".
+function teach(then) {
+  reset();
+  const chart = buildPractice();
+  audio.prepare(chart.tiles.map((t) => t.pitch));
+  game = new Game(chart, {
+    hit: onHit,
+    held: onHeld,
+    dropped() { popup = { text: 'Keep it pressed!', life: 1.6 }; },
+    over() {
+      write('taught', '1');
+      if (!then) { showMenu(); return; }
+      start(then);
+      countdown = 3;
+      setState('countdown');
     },
-    backing(note) { audio.play(note.pitch, { volume: 0.16, length: 0.9 }); },
+  });
+  setState('playing');
+}
+
+function start(s) {
+  song = s;
+  reset();
+  const chart = buildChart(song, level);
+  audio.prepare([...chart.tiles, ...chart.backing].sort((a, b) => a.t - b.t).map((n) => n.pitch));
+  game = new Game(chart, {
+    hit: onHit,
+    held: onHeld,
+    backing(note) { audio.play(note.pitch, 0.16); },
     over(result) {
-      if (result === 'lost') audio.play(40, { volume: 0.4, length: 0.8 });
+      if (result === 'lost') audio.play(40, 0.4);
       endTimer = 0.9;
       state = 'ending';
     },
@@ -90,7 +124,8 @@ function showResult() {
   const record = game.score > best;
   if (record) write(bestKey(), String(game.score));
   const stars = won ? ROUNDS : game.round;
-  $('verdict').textContent = won ? 'Song complete!' : 'Missed a tile';
+  $('verdict').textContent = won ? 'Song complete!'
+    : game.tiles.some((t) => t.state === 'dropped') ? 'Let go too early' : 'Missed a tile';
   $('stars').textContent = '★'.repeat(stars) + '☆'.repeat(ROUNDS - stars);
   $('stars').setAttribute('aria-label', `${stars} of ${ROUNDS} stars`);
   $('final').textContent = game.score;
@@ -100,7 +135,7 @@ function showResult() {
 
 function pause() {
   if (state !== 'playing' && state !== 'countdown') return;
-  for (const tile of held.values()) game.release(tile);
+  for (const tile of held.values()) game.cancel(tile);
   held.clear();
   audio.suspend();
   setState('paused');
@@ -119,6 +154,18 @@ function resize() {
   canvas.width = Math.round(W * ratio);
   canvas.height = Math.round(H * ratio);
   g.setTransform(ratio, 0, 0, ratio, 0, 0);
+  // Tiles are drawn once here and only copied while playing.
+  sprites = COLORS.map((color) => {
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round((W / LANES - 8) * ratio));
+    c.height = Math.max(1, Math.round(H * TILE * ratio));
+    const s = c.getContext('2d');
+    s.fillStyle = color;
+    s.beginPath();
+    if (s.roundRect) s.roundRect(0, 0, c.width, c.height, 12 * ratio); else s.rect(0, 0, c.width, c.height);
+    s.fill();
+    return c;
+  });
 }
 
 function frame(now) {
@@ -163,15 +210,21 @@ function draw(dt) {
 
   for (let i = game.first; i < game.tiles.length; i++) {
     const tile = game.tiles[i];
-    const bottom = line + (game.time - tile.t) * pps + tileH / 2;
+    const bottom = game.place(tile).bottom * H;
     if (bottom < 0) break;
     if (tile.state === 'done') continue;
     const h = tileH + tile.hold * pps;
     const x = tile.lane * laneW + 4;
-    g.fillStyle = tile.state === 'missed' ? '#ffffff' : COLORS[tile.lane];
+    if (!tile.hold && tile.state === 'wait') {
+      g.drawImage(sprites[tile.lane], x, bottom - h, laneW - 8, h);
+      continue;
+    }
+    g.fillStyle = tile.state === 'missed' || tile.state === 'dropped' ? '#ffffff' : COLORS[tile.lane];
     if (tile.state === 'holding') {
-      const shown = Math.max(8, Math.min(h, line - (bottom - h)));
-      box(x, bottom - h, laneW - 8, shown, 12);
+      const left = Math.max(8, Math.min(h, line - (bottom - h)));
+      box(x, bottom - h, laneW - 8, left, 12);
+      g.fillStyle = '#ffffff';
+      g.fillRect(x, bottom - h + left - 8, laneW - 8, 8);
       continue;
     }
     box(x, bottom - h, laneW - 8, h, 12);
@@ -185,6 +238,7 @@ function draw(dt) {
 
   g.textAlign = 'center';
   g.fillStyle = '#fff';
+  if (game.practice) drawLesson(laneW);
   if (popup && popup.life > 0) {
     g.globalAlpha = Math.min(1, popup.life * 2);
     g.font = '700 26px system-ui,sans-serif';
@@ -200,20 +254,39 @@ function draw(dt) {
     g.font = '800 96px system-ui,sans-serif';
     g.fillText(String(Math.ceil(countdown)), W / 2, H * 0.5);
   }
-  $('score').textContent = game.score;
-  $('round').textContent = `Round ${game.round + 1} of ${ROUNDS}`;
+  setText('score', String(game.score));
+  setText('round', game.practice ? 'Practice' : `Round ${game.round + 1} of ${ROUNDS}`);
+}
+
+function drawLesson(laneW) {
+  const holding = game.tiles.some((t) => t.state === 'holding');
+  const tile = game.nextTile();
+  let text = 'Well done! The song starts now';
+  if (holding) text = 'Keep holding until it ends';
+  else if (tile?.hold) text = 'Long tile: press and hold';
+  else if (tile) text = 'Touch the tile at the line';
+  g.font = '700 22px system-ui,sans-serif';
+  g.fillText(text, W / 2, H * 0.2);
+  if (!tile || holding || game.time < tile.t) return;
+  const pulse = 1 + 0.12 * Math.sin(performance.now() / 140);
+  g.strokeStyle = '#ffffff';
+  g.lineWidth = 5;
+  g.beginPath();
+  g.arc((tile.lane + 0.5) * laneW, H * STRIKE, laneW * 0.36 * pulse, 0, Math.PI * 2);
+  g.stroke();
 }
 
 canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   if (state !== 'playing') return;
   const lane = Math.max(0, Math.min(LANES - 1, Math.floor((e.clientX / W) * LANES)));
-  const tile = game.tap(lane);
+  const tile = game.tap(lane, e.clientY / H);
   if (tile?.hold) held.set(e.pointerId, tile);
 });
 for (const type of ['pointerup', 'pointercancel']) {
   window.addEventListener(type, (e) => {
-    game?.release(held.get(e.pointerId));
+    const tile = held.get(e.pointerId);
+    if (type === 'pointerup') game?.release(tile); else game?.cancel(tile);
     held.delete(e.pointerId);
   });
 }
@@ -223,6 +296,7 @@ $('pause').onclick = pause;
 $('resume').onclick = resume;
 $('quit').onclick = showMenu;
 $('home').onclick = showMenu;
+$('learn').onclick = () => teach(null);
 $('again').onclick = () => start(song);
 window.addEventListener('resize', resize);
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });

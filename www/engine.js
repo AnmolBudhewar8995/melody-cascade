@@ -2,7 +2,10 @@
 export const LANES = 4;
 export const ROUNDS = 3;
 export const EARLY = 0.35;
-export const LATE = 0.28;
+// Heights are fractions of the screen, measured from the top.
+export const STRIKE = 0.8;
+export const TILE = 0.13;
+const TOUCH_MARGIN = 0.04;
 export const LEVELS = {
   easy: { speed: 0.75, approach: 2.0 },
   normal: { speed: 1, approach: 1.6 },
@@ -54,13 +57,25 @@ export function buildChart(song, level) {
       tiles.push({
         t: start + n.at * unit, lane, pitch: n.pitch, round,
         hold: n.units >= song.hold ? n.units * unit * 0.75 : 0,
-        state: 'wait', // wait | holding | done | missed
+        state: 'wait', // wait | holding | done | missed | dropped
       });
     }
     for (const n of bass.notes) backing.push({ t: start + n.at * unit, pitch: n.pitch });
     start += (Math.max(melody.length, bass.length) + 2) * unit;
   }
   return { tiles, backing, approach };
+}
+
+// A short lesson: the song waits at each tile until the player gets it right.
+export function buildPractice() {
+  const tile = (t, lane, pitch, hold = 0) => ({ t, lane, pitch, hold, round: 0, state: 'wait' });
+  return {
+    practice: true, minTime: 11, approach: 2.4, backing: [],
+    tiles: [
+      tile(2.6, 1, 72), tile(3.6, 2, 74), tile(4.6, 0, 76), tile(5.6, 3, 77),
+      tile(6.8, 1, 79, 1.6), tile(9.4, 2, 77), tile(10.2, 0, 72),
+    ],
+  };
 }
 
 export class Game {
@@ -81,9 +96,27 @@ export class Game {
     return this.tiles[Math.min(this.first, this.tiles.length - 1)].round;
   }
 
+  get speed() { return STRIKE / this.approach; }
+  // A missed tile is one whose middle has left the bottom of the screen.
+  get late() { return (1 - STRIKE) / this.speed; }
+
+  // Where a tile is now: "bottom" is its front edge.
+  place(tile) {
+    const bottom = STRIKE + (this.time - tile.t) * this.speed + TILE / 2;
+    return { top: bottom - TILE - tile.hold * this.speed, bottom };
+  }
+
+  nextTile() {
+    for (let i = this.first; i < this.tiles.length; i++) {
+      if (this.tiles[i].state === 'wait') return this.tiles[i];
+    }
+    return null;
+  }
+
   update(dt) {
     if (this.over) return;
     this.time += dt;
+    if (this.practice) this.time = Math.min(this.time, this.nextTile()?.t ?? Infinity);
     while (this.nextBacking < this.backing.length && this.backing[this.nextBacking].t <= this.time) {
       const note = this.backing[this.nextBacking++];
       this.on.backing?.(note);
@@ -95,22 +128,28 @@ export class Game {
         tile.state = 'done';
         this.score += 50;
         this.on.held?.(tile);
-      } else if (tile.state === 'wait' && this.time > tile.t + LATE) {
+      } else if (tile.state === 'wait' && this.time > tile.t + this.late) {
         tile.state = 'missed';
         this.finish('lost', tile);
         return;
       }
     }
     while (this.first < this.tiles.length && this.tiles[this.first].state === 'done') this.first++;
-    if (this.first === this.tiles.length) this.finish('won');
+    if (this.first === this.tiles.length && this.time >= (this.minTime ?? 0)) this.finish('won');
   }
 
-  tap(lane) {
+  // The finger has to land on the tile itself (y is a fraction of the screen).
+  tap(lane, y) {
     if (this.over) return null;
+    const next = this.nextTile();
     for (let i = this.first; i < this.tiles.length; i++) {
       const tile = this.tiles[i];
-      if (tile.t - this.time > EARLY) break;
-      if (tile.lane !== lane || tile.state !== 'wait') continue;
+      if (tile.state !== 'wait') continue;
+      // Tiles are played in order, with some slack for two quick fingers.
+      if (tile !== next && tile.t - this.time > EARLY) break;
+      if (tile.lane !== lane) continue;
+      const { top, bottom } = this.place(tile);
+      if (y < top - TOUCH_MARGIN || y > bottom + TOUCH_MARGIN) continue;
       const off = Math.abs(tile.t - this.time);
       const [grade, points] = off <= 0.08 ? ['PERFECT', 100] : off <= 0.17 ? ['GREAT', 70] : ['GOOD', 40];
       this.combo++;
@@ -121,12 +160,30 @@ export class Game {
       this.on.hit?.(tile, grade);
       return tile;
     }
-    this.combo = 0; // tapping an empty lane only breaks the combo
+    this.combo = 0; // touching an empty spot only breaks the combo
     return null;
   }
 
-  // Letting go early keeps the hit but gives no hold bonus.
+  // A long tile has to stay pressed; only the very end is forgiven.
   release(tile) {
+    if (this.over || tile?.state !== 'holding') return;
+    const left = tile.t + tile.hold - this.time;
+    if (left <= Math.max(0.2, tile.hold * 0.25)) {
+      tile.state = 'done';
+      this.score += 50;
+      this.on.held?.(tile);
+    } else if (this.practice) {
+      tile.state = 'wait';
+      this.time = Math.min(this.time, tile.t);
+      this.on.dropped?.(tile);
+    } else {
+      tile.state = 'dropped';
+      this.finish('lost', tile);
+    }
+  }
+
+  // Pausing or a system gesture ends a hold without a penalty or a bonus.
+  cancel(tile) {
     if (tile?.state === 'holding') tile.state = 'done';
   }
 
