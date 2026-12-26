@@ -4,7 +4,7 @@ A piano-tile rhythm game for Android, with iPhone to follow. "Sur Tap" is a work
 
 - `www/` is the whole game: `songs.js` holds the tunes, `engine.js` the rules, `audio.js` the piano sound.
 - Every push to `main` tests the game, builds an APK, plays it on an Android emulator and, if all of that passes, publishes the APK under Releases.
-- Latest APK: `https://github.com/OWNER/REPO/releases/latest/download/SurTap.apk`
+- Latest APK: `https://github.com/AnmolBudhewar8995/sur-tap/releases/latest/download/SurTap.apk`
 
 The tunes are public-domain compositions played by the in-game synth. No recordings are included.
 
