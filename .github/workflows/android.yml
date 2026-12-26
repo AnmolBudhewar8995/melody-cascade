@@ -99,11 +99,15 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: test-results
+      - uses: actions/download-artifact@v8
+        with:
+          name: browser-results
+          path: shots
       - name: Publish the APK
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "test-$GITHUB_RUN_NUMBER" SurTap.apk shots/android-*.png --target "$GITHUB_SHA" --latest \
-            --title "Sur Tap test build $GITHUB_RUN_NUMBER" \
-            --notes "Test APK for Android 8 or newer. Passed the browser and emulator tests. Screenshots are from the emulator."
+          gh release create "test-$GITHUB_RUN_NUMBER" SurTap.apk shots/*.png --target "$GITHUB_SHA" --latest \
+            --title "Tile Symphony test build $GITHUB_RUN_NUMBER" \
+            --notes "Test APK for Android 8 or newer. Passed the browser and emulator tests. Screenshots are from those tests."
