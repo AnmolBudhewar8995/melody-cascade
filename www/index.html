@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Sur Tap</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="hud" hidden>
+  <div><b id="score">0</b><span id="round"></span></div>
+  <button id="pause" aria-label="Pause">II</button>
+</div>
+<section id="menu" class="screen">
+  <h1>Sur <em>Tap</em></h1>
+  <p>Tap each tile as it reaches the line. Keep long tiles pressed.</p>
+  <div id="levels" role="group" aria-label="Level"></div>
+  <div id="songs"></div>
+</section>
+<section id="paused" class="screen" hidden>
+  <h2>Paused</h2>
+  <button id="resume" class="main">Resume</button>
+  <button id="quit">Song list</button>
+</section>
+<section id="result" class="screen" hidden>
+  <h2 id="verdict"></h2>
+  <p id="stars"></p>
+  <strong id="final"></strong>
+  <p id="detail"></p>
+  <button id="again" class="main">Play again</button>
+  <button id="home">Song list</button>
+</section>
+<script type="module" src="main.js"></script>
+</body>
+</html>
