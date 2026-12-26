@@ -1,6 +1,6 @@
 {
-  "appId": "com.surtap.game",
-  "appName": "Tile Symphony",
+  "appId": "com.melodycascade.game",
+  "appName": "Melody Cascade",
   "webDir": "www",
   "backgroundColor": "#101a2e",
   "plugins": { "SystemBars": { "style": "DARK" } }
