@@ -1,0 +1,83 @@
+name: Android
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Test the game rules
+        run: npm test
+      - name: Play the game in a browser
+        run: bash tests/web.sh
+
+      # Test builds share one signing key so a new APK installs over the old one.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.android/debug.keystore
+          key: test-signing-key-v1
+      - name: Create the test signing key if needed
+        run: |
+          mkdir -p ~/.android
+          [ -f ~/.android/debug.keystore ] || keytool -genkeypair -keystore ~/.android/debug.keystore \
+            -storepass android -keypass android -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" \
+            -keyalg RSA -keysize 2048 -validity 10000
+
+      - name: Build the APK
+        run: |
+          npm install --no-audit --no-fund
+          npx cap add android
+          node scripts/configure-android.mjs "$GITHUB_RUN_NUMBER"
+          (cd android && ./gradlew --no-daemon assembleDebug)
+          cp android/app/build/outputs/apk/debug/app-debug.apk SurTap.apk
+
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Play the game on a virtual Android phone
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash tests/android.sh
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-results
+          path: |
+            shots/
+            SurTap.apk
+
+      - name: Publish the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "test-$GITHUB_RUN_NUMBER" SurTap.apk --target "$GITHUB_SHA" --latest \
+            --title "Sur Tap test build $GITHUB_RUN_NUMBER" \
+            --notes "Test APK for Android 8 or newer. Passed the browser and emulator tests."
