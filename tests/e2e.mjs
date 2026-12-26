@@ -176,6 +176,9 @@ if (android) {
   await until(`window.__surtap.state === 'playing'`, 'resume after leaving', 20_000);
   step('leaving the app pauses the game');
 } else {
+  await until('window.__surtap.game.round === 1', 'round 2', 60_000);
+  await sleep(700);
+  await shot('2-round-2');
   await until(`window.__surtap.state === 'result'`, 'whole song', 180_000);
   assert.equal(await run('window.__surtap.game.over'), 'won');
   await shot('4-complete');
@@ -185,6 +188,18 @@ if (android) {
 }
 
 await run('clearInterval(window.__bot)');
+if (!android) {
+  // A real touch on an empty lane, then a new game that ends by missing a tile.
+  await run(`window.__botHolds = true`);
+  const empty = await run(`(() => { const { game } = window.__surtap; for (let l = 0; l < 4; l++) if (game.isEmpty(l, 0.9)) return { x: (l + 0.5) * innerWidth / 4, y: innerHeight * 0.9 }; })()`);
+  await touch(empty.x, empty.y);
+  assert.equal(await run('window.__surtap.game.reason'), 'empty', 'empty spot ends the game');
+  await shot('5-empty-spot');
+  await until(`window.__surtap.state === 'result'`, 'result after an empty spot', 5000);
+  step('a real touch on an empty spot ends the game');
+  await press('#again');
+  await until(`window.__surtap.state === 'playing'`, 'third game', 5000);
+}
 await until(`window.__surtap.state === 'result'`, 'game over', 20_000);
 assert.equal(await run('window.__surtap.game.over'), 'lost');
 assert.ok(Number(await run(`localStorage.getItem('surtap.best.twinkle.normal')`)) > 0, 'best score saved');

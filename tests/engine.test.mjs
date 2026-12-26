@@ -52,13 +52,26 @@ test('a missed tile ends the game', () => {
   assert.ok(game.time >= game.deadline(game.tiles[0]));
 });
 
-test('tapping an empty lane breaks the combo only', () => {
+test('touching an empty spot ends the game', () => {
+  const game = new Game(chart());
+  const [tile] = game.tiles;
+  runTo(game, tile.t - 1);
+  assert.equal(game.tap((tile.lane + 2) % LANES, 0.8), null);
+  assert.equal(game.over, null, 'nothing counts before the first tile');
+  runTo(game, tile.t);
+  touch(game, tile);
+  game.tap(tile.lane, 0.8);
+  assert.equal(game.over, null, 'a double tap is forgiven');
+  game.tap((tile.lane + 2) % LANES, 0.95);
+  assert.equal(game.over, 'lost');
+  assert.equal(game.reason, 'empty');
+});
+
+test('touching a visible tile too soon is not an empty spot', () => {
   const game = new Game(chart());
   runTo(game, game.tiles[0].t);
   touch(game, game.tiles[0]);
-  assert.equal(game.combo, 1);
-  assert.equal(game.tap((game.tiles[0].lane + 2) % LANES, 0.8), null);
-  assert.equal(game.combo, 0);
+  assert.equal(touch(game, game.tiles[2]), null);
   assert.equal(game.over, null);
 });
 
@@ -133,6 +146,16 @@ test('a finger resting just ahead of a long tile picks it up', () => {
   assert.equal(caught, tile);
 });
 
+test('an empty touch in practice does not end it', () => {
+  const game = new Game(buildPractice());
+  runTo(game, 2.6);
+  for (let i = 0; i < 300; i++) game.update(1 / 60);
+  touch(game, game.tiles[0]);
+  for (let i = 0; i < 30; i++) game.update(1 / 60);
+  game.tap(3, 0.95);
+  assert.equal(game.over, null);
+});
+
 test('practice waits for the player and lasts at least 10 seconds', () => {
   const game = new Game(buildPractice());
   for (let i = 0; i < 1200; i++) game.update(1 / 60);
@@ -147,8 +170,12 @@ test('practice waits for the player and lasts at least 10 seconds', () => {
   assert.ok(game.time >= 10);
 });
 
-test('later rounds are faster', () => {
+test('each round is clearly faster, in the tune and on the screen', () => {
   const { tiles } = chart();
-  const gap = (round) => { const r = tiles.filter((t) => t.round === round); return r[1].t - r[0].t; };
-  assert.ok(gap(0) > gap(1) && gap(1) > gap(2));
+  const first = (round) => tiles.filter((t) => t.round === round);
+  const gap = (round) => first(round)[1].t - first(round)[0].t;
+  for (const round of [1, 2]) {
+    assert.ok(gap(round - 1) / gap(round) > 1.2);
+    assert.ok(first(round)[0].speed / first(round - 1)[0].speed > 1.2);
+  }
 });
