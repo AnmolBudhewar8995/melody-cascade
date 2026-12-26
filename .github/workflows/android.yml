@@ -12,6 +12,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Test the game rules
+        timeout-minutes: 2
+        run: npm test
+      - name: Play the game in a browser
+        timeout-minutes: 8
+        run: bash tests/web.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: browser-results
+          path: shots/
+
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -25,13 +46,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-
-      - name: Test the game rules
-        timeout-minutes: 2
-        run: npm test
-      - name: Play the game in a browser
-        timeout-minutes: 8
-        run: bash tests/web.sh
 
       # Test builds share one signing key so a new APK installs over the old one.
       - uses: actions/cache@v6
@@ -77,10 +91,19 @@ jobs:
             shots/
             SurTap.apk
 
+  release:
+    needs: [checks, apk]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: test-results
       - name: Publish the APK
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "test-$GITHUB_RUN_NUMBER" SurTap.apk --target "$GITHUB_SHA" --latest \
+          gh release create "test-$GITHUB_RUN_NUMBER" SurTap.apk shots/android-*.png --target "$GITHUB_SHA" --latest \
             --title "Sur Tap test build $GITHUB_RUN_NUMBER" \
-            --notes "Test APK for Android 8 or newer. Passed the browser and emulator tests."
+            --notes "Test APK for Android 8 or newer. Passed the browser and emulator tests. Screenshots are from the emulator."
